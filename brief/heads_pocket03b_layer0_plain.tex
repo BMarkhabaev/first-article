@@ -1,0 +1,75 @@
+\documentclass[10pt]{article}
+\usepackage{fontspec}
+\setmainfont{Times New Roman}
+\setmonofont[Scale=0.85]{Menlo}
+\usepackage[russian]{babel}
+\usepackage{amsmath}
+\usepackage[a4paper,landscape,margin=1.3cm]{geometry}
+\usepackage{graphicx,xcolor,colortbl,array,enumitem}
+\arrayrulecolor[HTML]{B5B4AB}\definecolor{head}{HTML}{F0EFEC}
+\setlist{nosep,leftmargin=1.3em,itemsep=0.25em}
+\setlength{\parindent}{0pt}\setlength{\parskip}{0.45em}
+\setlength{\tabcolsep}{3.2pt}\renewcommand{\arraystretch}{1.08}
+\definecolor{ink2}{HTML}{52514E}
+\begin{document}
+\selectlanguage{russian}
+{\LARGE\bfseries Первый слой MNN-Pocket-0.3B: что делает каждая голова}\\[0.2em]
+{\color{ink2} Только первый слой, 14 голов. Следующие слои не менялись. Голова смотрит назад и ставит каждому прошлому токену число, логит: чем оно больше, тем сильнее голова на него смотрит. Это число заменили суммой из двух частей: насколько далеко стоит токен и надбавка за сам токен. Надбавка~— либо короткий список целых токенов, либо общий кусок из трёх букв. Окна по 512 токенов. Правило подбирали на 6 окнах WikiText-103 и 6 окнах Github. Сходство выхода проверяли на 2 окнах каждого. Модель проверяли на 8 окнах WikiText-2 и 8 окнах Github.}
+
+\section*{1. Что получилось}
+\begin{itemize}
+\item \textbf{Три головы почти целиком смотрят на расстояние.} Головы 2, 3 и 5 повторяются одним правилом «смотри на таком-то расстоянии»: сходство выхода 0,98, 0,93 и 0,93. Голова 2 смотрит на предыдущий токен, голова 3 равномерно на далёкий текст, голова 5~— не дальше 64 токенов.
+\item \textbf{Остальные одиннадцать смотрят на целые токены, а не на куски букв.} Короткий список поднимает среднее сходство выхода с 0,76 до 0,80. Общий кусок из трёх букв не подошёл ни одной голове: он объясняет от 0,05 до 0,20 надбавки. То, что выглядит как \texttt{and}, \texttt{ere}, \texttt{the},~— это сами токены \texttt{\textvisiblespace{}and}, \texttt{\textvisiblespace{}were}, \texttt{\textvisiblespace{}the}, а не склейка кусков.
+\item \textbf{Списков два.} Головы 0, 1, 4 и 6 тянут служебные слова и знаки: \texttt{\textvisiblespace{}and}, \texttt{\textvisiblespace{}are}, \texttt{\textvisiblespace{}were}, точку, запятую, перевод строки. Головы 7, 8, 10, 11 и 12 отталкивают знаки кода: \texttt{</}, обратную кавычку, \texttt{](}, \texttt{\textbackslash r\textbackslash n}. Голова 9 опускает \texttt{\textvisiblespace{}the} и поднимает \texttt{\textvisiblespace{}with}, \texttt{\textvisiblespace{}at}, \texttt{\textvisiblespace{}as}, \texttt{\textvisiblespace{}of}, \texttt{\textvisiblespace{}for}. Голова 13 к служебным словам добавляет $+$1,15, если прошлый токен совпал с текущим и стоит не на том же месте.
+\item \textbf{Потери не малые.} На проверке расхождение с исходной моделью падает с 0,94 до 0,70 на английском и с 0,95 до 0,84 на коде. Если дать надбавку каждому встреченному токену, остаётся 0,60 и 0,82. Дальше так не улучшить: логит ещё зависит от пары «какой токен спрашивает и какой токен стоит в прошлом».
+\end{itemize}
+
+\section*{2. Что будет, если заменить первый слой}
+Меняли только то, куда голова смотрит. То, что она записывает дальше, осталось как в модели. KL~— насколько распределение следующего токена разъехалось с учителем: 0 значит то же самое. Top-1~— как часто самый вероятный следующий токен совпал.
+\begin{center}{\small\begin{tabular}{|l|r|r|r|r|r|r|}
+\hline
+\rowcolor{head}\textbf{Замена} & \textbf{англ.\ PPL} & \textbf{англ.\ KL} & \textbf{англ.\ top-1} & \textbf{код PPL} & \textbf{код KL} & \textbf{код top-1} \\ \hline
+исходная модель & 4850 & 0 & 1 & 369 & 0 & 1 \\ \hline
+только расстояние & 3993 & 0,94 & 0,66 & 285 & 0,95 & 0,70 \\ \hline
+свой паттерн головы & 4052 & 0,70 & 0,70 & 303 & 0,84 & 0,72 \\ \hline
+надбавка каждого токена & 4611 & 0,60 & 0,72 & 306 & 0,82 & 0,73 \\ \hline
+\end{tabular}}\end{center}
+PPL ученика может упасть, хотя распределение всё ещё далеко от учителя. Надбавка каждого токена посчитана из весов и приглушена у редких токенов. Это лучший результат замены, в которой прошлый токен выбирают только по тому, какой он.
+
+\newpage
+\section*{3. Все 14 голов}
+Сходство~— косинус выхода головы и исходной головы на отложенных окнах, позиции не ближе 8. Чем ближе к 1, тем выход тот же. Цветной квадрат~— тот же вид, что в отчёте по головам. В скобках~— прибавка к логиту.
+\begin{center}{\footnotesize\begin{tabular}{|r|l|l|r|r|r|r|p{9.0cm}|}
+\hline
+\rowcolor{head}\textbf{h} & \textbf{Куда смотрит по расстоянию} & \textbf{Что оставили} & $\boldsymbol{R^2}$ & \textbf{только расстояние} & \textbf{свой паттерн} & \textbf{все токены} & \textbf{Токены с самой сильной надбавкой} \\ \hline
+0 & \textcolor[HTML]{C3C2B7}{\rule{0.62em}{0.62em}}\, Дальний, равномерно & список токенов & 0,15 & 0,81 & 0,87 & 0,87 & \texttt{\textvisiblespace{}are}~($+$3,0), \texttt{\textvisiblespace{}and}~($+$2,7), \texttt{\textvisiblespace{}were}~($+$2,7), \texttt{:}~($+$2,6) \\ \hline
+1 & \textcolor[HTML]{C3C2B7}{\rule{0.62em}{0.62em}}\, Дальний контекст & список токенов & 0,12 & 0,75 & 0,88 & 0,86 & \texttt{\textbackslash{}n}~($+$3,0), \texttt{.}~($+$2,9), \texttt{.\textbackslash{}n}~($+$2,8), \texttt{:}~($+$2,8) \\ \hline
+2 & \textcolor[HTML]{2A78D6}{\rule{0.62em}{0.62em}}\, \textbf{Предыдущий токен} & только расстояние & 0,16 & 0,98 & 0,98 & 0,97 & \texttt{\textvisiblespace{}and}~($+$2,7), \texttt{\textvisiblespace{}are}~($+$2,7), \texttt{\textvisiblespace{}were}~($+$2,7), \texttt{\textvisiblespace{}with}~($+$2,3) \\ \hline
+3 & \textcolor[HTML]{C3C2B7}{\rule{0.62em}{0.62em}}\, Дальний, равномерно & только расстояние & 0,10 & 0,93 & 0,93 & 0,95 & \texttt{///}~($+$2,5), \texttt{9}~($-$2,2), \texttt{0}~($-$2,0), \texttt{5}~($-$2,0) \\ \hline
+4 & \textcolor[HTML]{EDA100}{\rule{0.62em}{0.62em}}\, \textbf{Окно ≤ 64} & список токенов & 0,13 & 0,92 & 0,95 & 0,94 & \texttt{\textvisiblespace{}were}~($+$1,7), \texttt{\textvisiblespace{}with}~($+$1,6), \texttt{\textvisiblespace{}and}~($+$1,6), \texttt{0}~($-$1,6) \\ \hline
+5 & \textcolor[HTML]{EDA100}{\rule{0.62em}{0.62em}}\, \textbf{Окно ≤ 64} & только расстояние & 0,13 & 0,93 & 0,93 & 0,95 & \texttt{\textvisiblespace{}and}~($+$1,8), \texttt{0}~($-$1,6), \texttt{9}~($-$1,6), \texttt{\textvisiblespace{}were}~($+$1,6) \\ \hline
+6 & \textcolor[HTML]{C3C2B7}{\rule{0.62em}{0.62em}}\, Дальний, равномерно & список токенов & 0,08 & 0,90 & 0,93 & 0,92 & \texttt{.\textbackslash{}n\textbackslash{}n}~($+$1,9), \texttt{;\textbackslash{}n\textbackslash{}n}~($+$1,9), \texttt{\textbackslash{}n\textbackslash{}n}~($+$1,9), \texttt{\textvisiblespace{}K}~($-$1,8) \\ \hline
+7 & \textcolor[HTML]{C3C2B7}{\rule{0.62em}{0.62em}}\, Дальний, равномерно & список токенов & 0,08 & 0,59 & 0,62 & 0,60 & \texttt{</}~($-$4,4), \texttt{":}~($-$3,6), \texttt{>}~($-$3,6), \texttt{\textbackslash{}r\textbackslash{}n}~($-$3,6) \\ \hline
+8 & \textcolor[HTML]{C3C2B7}{\rule{0.62em}{0.62em}}\, Дальний, равномерно & список токенов & 0,05 & 0,67 & 0,74 & 0,78 & \texttt{</}~($-$3,8), \texttt{\textbackslash{}r\textbackslash{}n}~($-$2,9), \texttt{](}~($-$2,9), \texttt{":}~($-$2,7) \\ \hline
+9 & \textcolor[HTML]{C3C2B7}{\rule{0.62em}{0.62em}}\, Дальний, равномерно & список токенов & 0,20 & 0,66 & 0,76 & 0,78 & \texttt{</}~($-$2,8), \texttt{\textvisiblespace{}the}~($-$2,7), \texttt{\textvisiblespace{}with}~($+$2,4), \texttt{](}~($-$2,2) \\ \hline
+10 & \textcolor[HTML]{C3C2B7}{\rule{0.62em}{0.62em}}\, Дальний, равномерно & список токенов & 0,13 & 0,47 & 0,52 & 0,60 & \texttt{</}~($-$3,7), \texttt{\textbackslash{}r\textbackslash{}n}~($-$3,4), \texttt{\textvisiblespace{}}~($-$3,2), \texttt{`}~($-$3,0) \\ \hline
+11 & \textcolor[HTML]{EDA100}{\rule{0.62em}{0.62em}}\, \textbf{Окно ≤ 64} & список токенов & 0,10 & 0,68 & 0,71 & 0,65 & \texttt{</}~($-$4,2), \texttt{\textvisiblespace{})}~($-$3,7), \texttt{`}~($-$3,5), \texttt{\textbackslash{}r\textbackslash{}n}~($-$3,4) \\ \hline
+12 & \textcolor[HTML]{C3C2B7}{\rule{0.62em}{0.62em}}\, Дальний, равномерно & список токенов & 0,09 & 0,65 & 0,69 & 0,74 & \texttt{</}~($-$4,2), \texttt{\textbackslash{}r\textbackslash{}n}~($-$3,8), \texttt{`}~($-$3,2), \texttt{](}~($-$3,1) \\ \hline
+13 & \textcolor[HTML]{C3C2B7}{\rule{0.62em}{0.62em}}\, Дальний, равномерно & список токенов & 0,11 & 0,66 & 0,70 & 0,71 & \texttt{\textvisiblespace{}on}~($+$1,7), \texttt{\textvisiblespace{}to}~($+$1,7), \texttt{.amazon}~($-$1,5), \texttt{\textvisiblespace{}for}~($+$1,5) \\ \hline
+\end{tabular}}\end{center}
+$R^2$~— какая доля надбавки объясняется общим куском из трёх букв. Совпадение текущего и прошлого токена оставлено только у головы 13. У остальных такая прибавка поднимает сходство меньше чем на 0,005.
+
+\section*{4. Как считали}
+В первом слое и запрос, и ключ зависят только от токена. После поворота RoPE логит головы заменили на
+\[
+s \;=\; P(\Delta) \;+\; \beta(y) \;+\; \gamma\cdot\mathbf{1}[x{=}y,\;\Delta{>}0].
+\]
+$P(\Delta)$~— средний логит на расстоянии $\Delta$ по окнам подбора: одно число на каждое расстояние, общее для всех токенов. $\beta(y)$~— надбавка за сам прошлый токен $y$. Её считали из весов: средний запрос против ключа этого токена, усреднённый по тем же расстояниям, что и $P$, затем сдвинутый так, чтобы среднее по встреченным токенам было нулём, и приглушённый у редких множителем $\mathrm{occ}/(\mathrm{occ}{+}16)$. $\gamma$~— одна добавка на голову, если прошлый токен совпал с текущим.
+\begin{itemize}
+\item \textbf{Список}~— до 20 токенов. Каждый встречался не меньше 8 раз, и модуль надбавки не меньше 0,6.
+\item \textbf{Кусок из трёх букв} ставили, только если он объясняет не меньше 0,4 надбавки, по сходству выхода не хуже списка больше чем на 0,01 и лучше голого расстояния хотя бы на 0,015.
+\item \textbf{Иначе список}, если он лучше голого расстояния хотя бы на 0,015. Иначе остаётся только расстояние.
+\item \textbf{Совпадение токенов} оставляли, если на отложенных окнах оно поднимает сходство больше чем на 0,005.
+\end{itemize}
+\textbf{Границы.} Следующие слои не заменяли. Сравнение модели~— 8 окон, а не весь корпус. Сходство выхода ближе к тому, насколько совпала смесь записанных значений. У голов, которые смотрят широко, само внимание может сильно отличаться и тогда, когда эта смесь уже близка.
+\end{document}
